@@ -1,4 +1,4 @@
-use bacon_sci::roots::itp;
+use std::num::FpCategory;
 
 /// Pentanomial results considers the result of paired games. Games are generally
 /// played in pairs with the same opening but with reversed colors in order to
@@ -113,18 +113,18 @@ impl<const N: usize> ProbabilityDistribution<N> {
 
             // Solve equation 4.9 in [1] for theta.
             let theta = itp(
-                (min_theta, max_theta),
                 |x: f64| {
                     (0..N)
                         .map(|i| self.prob[i] * phi[i] / (1.0 + x * phi[i]))
                         .sum()
                 },
+                (min_theta, max_theta),
+                (f64::INFINITY, -f64::INFINITY),
                 0.1,
-                1.5,
+                2.0,
                 0.99,
                 THETA_EPSILON,
-            )
-            .unwrap();
+            );
 
             // Calculate new estimate
             p = std::array::from_fn(|i| {
@@ -192,4 +192,66 @@ impl SprtParameters {
         let pd = penta.to_pd();
         pd.llr(self.t0 * f64::sqrt(2.0), self.t1 * f64::sqrt(2.0))
     }
+}
+
+// I. F. D. Oliveira and R. H. C. Takahashi. 2020. An Enhancement of the Bisection Method Average Performance
+// Preserving Minmax Optimality. ACM Trans. Math. Softw. 47, 1, Article 5 (March 2021).
+// https://doi.org/10.1145/3423597
+fn itp<F>(
+    f: F,
+    (mut a, mut b): (f64, f64),
+    (mut f_a, mut f_b): (f64, f64),
+    k_1: f64,
+    k_2: f64,
+    n_0: f64,
+    epsilon: f64,
+) -> f64
+where
+    F: Fn(f64) -> f64,
+{
+    if f_a > 0.0 {
+        (a, b) = (b, a);
+        (f_a, f_b) = (f_b, f_a);
+    }
+    assert!(f_a < 0.0 && 0.0 < f_b);
+
+    let n_half = ((b - a).abs() / (2.0 * epsilon)).log2().ceil();
+    let n_max = n_half + n_0;
+    let mut i = 0;
+    while (b - a).abs() > 2.0 * epsilon {
+        let x_half = (a + b) / 2.0;
+        let r = epsilon * f64::powf(2.0, n_max - i as f64) - (b - a) / 2.0;
+        let delta = k_1 * f64::powf(b - a, k_2);
+
+        let x_f = (f_b * a - f_a * b) / (f_b - f_a);
+
+        let sigma = (x_half - x_f) / (x_half - x_f).abs();
+        let x_t = if delta <= (x_half - x_f).abs() {
+            x_f + sigma * delta
+        } else {
+            x_half
+        };
+
+        let x_itp = if (x_t - x_half).abs() <= r {
+            x_t
+        } else {
+            x_half - sigma * r
+        };
+
+        let f_itp = f(x_itp);
+        if f_itp.classify() == FpCategory::Zero {
+            a = x_itp;
+            b = x_itp;
+        } else if f_itp.is_sign_negative() {
+            a = x_itp;
+            f_a = f_itp;
+        } else {
+            b = x_itp;
+            f_b = f_itp;
+        }
+
+        i += 1;
+    }
+
+    (a + b) / 2.0
 }
